@@ -1,0 +1,6 @@
+{
+  "name": "Chat IA",
+  "description": "Chat de texto minimalista e direto com inteligência artificial.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

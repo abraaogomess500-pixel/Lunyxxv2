@@ -1,0 +1,400 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidInviteCodeStr(code) {
+      return code is string && code.size() >= 4 && code.size() <= 24 && code.matches('^[A-Z0-9\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isEmailVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidClaimedUidsList(uids) {
+      return uids is list
+        && (uids.size() == 0 || (
+          uids.size() == 3
+          && uids[0] is string && isValidId(uids[0])
+          && uids[1] is string && isValidId(uids[1])
+          && uids[2] is string && isValidId(uids[2])
+          && uids[0] != uids[1]
+          && uids[0] != uids[2]
+          && uids[1] != uids[2]
+        ));
+    }
+
+    function isValidUser(data) {
+      return data.keys().hasAll([
+          'uid',
+          'displayName',
+          'email',
+          'birthDate',
+          'ageVerified',
+          'credits',
+          'nextResetAt',
+          'inviteCode',
+          'referredByUid',
+          'inviteRewardClaimed',
+          'claimedReferralUids',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'displayName',
+          'email',
+          'birthDate',
+          'ageVerified',
+          'credits',
+          'nextResetAt',
+          'inviteCode',
+          'referredByUid',
+          'inviteRewardClaimed',
+          'claimedReferralUids',
+          'nickname',
+          'agentPrompt',
+          'ollamaModel',
+          'ollamaEndpoint',
+          'memorySummary',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.uid is string && data.uid == request.auth.uid && isValidId(data.uid)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 200
+        && data.birthDate is string && data.birthDate.size() == 10 && data.birthDate.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && data.ageVerified is bool && data.ageVerified == true
+        && data.credits is int && data.credits >= 0 && data.credits <= 100000
+        && data.nextResetAt is timestamp
+        && isValidInviteCodeStr(data.inviteCode)
+        && data.referredByUid is string && data.referredByUid.size() <= 128
+        && data.inviteRewardClaimed is bool
+        && isValidClaimedUidsList(data.claimedReferralUids)
+        && (!('nickname' in data) || (data.nickname is string && data.nickname.size() <= 12 && data.nickname.matches('^[A-Za-zÀ-ÖØ-öø-ÿ ]*$')))
+        && (!('agentPrompt' in data) || (data.agentPrompt is string && data.agentPrompt.size() <= 80000))
+        && (!('ollamaModel' in data) || (data.ollamaModel is string && data.ollamaModel.size() <= 80))
+        && (!('ollamaEndpoint' in data) || (data.ollamaEndpoint is string && data.ollamaEndpoint.size() <= 200 && data.ollamaEndpoint.matches('^(|https?://.*)$')))
+        && (!('memorySummary' in data) || (data.memorySummary is string && data.memorySummary.size() <= 12000))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidChatSession(data, userId) {
+      return data.keys().hasAll(['id', 'ownerUid', 'title', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerUid', 'title', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && data.ownerUid is string && data.ownerUid == userId && data.ownerUid == request.auth.uid
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 80
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidChatMessage(data, userId) {
+      return data.keys().hasAll(['id', 'ownerUid', 'role', 'text', 'orderIndex', 'createdAt'])
+        && data.keys().hasOnly(['id', 'ownerUid', 'role', 'text', 'orderIndex', 'createdAt'])
+        && isValidId(data.id)
+        && data.ownerUid is string && data.ownerUid == userId && data.ownerUid == request.auth.uid
+        && data.role is string && data.role in ['user', 'model']
+        && data.text is string && data.text.size() >= 1 && data.text.size() <= 24000
+        && data.orderIndex is int && data.orderIndex >= 0 && data.orderIndex <= 1000000
+        && data.createdAt is timestamp;
+    }
+
+    function isValidInviteCodeDoc(data, code) {
+      return data.keys().hasAll(['code', 'ownerUid', 'createdAt'])
+        && data.keys().hasOnly(['code', 'ownerUid', 'createdAt'])
+        && data.code is string && data.code == code && isValidInviteCodeStr(data.code)
+        && data.ownerUid is string && data.ownerUid == request.auth.uid && isValidId(data.ownerUid)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidReferral(data, referralId) {
+      return data.keys().hasAll(['inviterUid', 'inviteeUid', 'inviteeName', 'code', 'createdAt'])
+        && data.keys().hasOnly(['inviterUid', 'inviteeUid', 'inviteeName', 'code', 'createdAt'])
+        && isValidId(data.inviterUid)
+        && data.inviteeUid is string && data.inviteeUid == referralId && data.inviteeUid == request.auth.uid && isValidId(data.inviteeUid)
+        && data.inviterUid != data.inviteeUid
+        && data.inviteeName is string && data.inviteeName.size() >= 1 && data.inviteeName.size() <= 120
+        && isValidInviteCodeStr(data.code)
+        && data.createdAt is timestamp;
+    }
+
+    function isImmutableUserFieldsUnchanged() {
+      return incoming().uid == existing().uid
+        && incoming().email == existing().email
+        && incoming().birthDate == existing().birthDate
+        && incoming().ageVerified == existing().ageVerified
+        && incoming().inviteCode == existing().inviteCode
+        && incoming().referredByUid == existing().referredByUid
+        && incoming().createdAt == existing().createdAt;
+    }
+
+    function isDeductCreditAction() {
+      return incoming().diff(existing()).affectedKeys().hasOnly(['credits', 'updatedAt'])
+        && incoming().updatedAt == request.time
+        && (
+          (existing().credits >= 2 && incoming().credits == existing().credits - 2) ||
+          (existing().credits >= 10 && incoming().credits == existing().credits - 10)
+        );
+    }
+
+    function isDailyResetAction() {
+      return incoming().diff(existing()).affectedKeys().hasOnly(['credits', 'nextResetAt', 'updatedAt'])
+        && incoming().updatedAt == request.time
+        && request.time >= existing().nextResetAt
+        && incoming().nextResetAt > request.time
+        && incoming().nextResetAt <= request.time + duration.value(25, 'h')
+        && (
+          (existing().credits < 300 && incoming().credits == 300) ||
+          (existing().credits >= 300 && incoming().credits == existing().credits)
+        );
+    }
+
+    function hasValidReferralDoc(refUid, expectedInviterUid) {
+      return exists(/databases/$(database)/documents/referrals/$(refUid))
+        && get(/databases/$(database)/documents/referrals/$(refUid)).data.inviterUid == expectedInviterUid;
+    }
+
+    function isClaimInviteRewardAction() {
+      return incoming().diff(existing()).affectedKeys().hasOnly([
+          'credits',
+          'inviteRewardClaimed',
+          'claimedReferralUids',
+          'updatedAt'
+        ])
+        && incoming().updatedAt == request.time
+        && existing().inviteRewardClaimed == false
+        && incoming().inviteRewardClaimed == true
+        && incoming().claimedReferralUids.size() == 3
+        && incoming().credits == existing().credits + 500
+        && hasValidReferralDoc(incoming().claimedReferralUids[0], existing().uid)
+        && hasValidReferralDoc(incoming().claimedReferralUids[1], existing().uid)
+        && hasValidReferralDoc(incoming().claimedReferralUids[2], existing().uid);
+    }
+
+    function isUpdateProfileNameAction() {
+      return incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt'])
+        && incoming().updatedAt == request.time;
+    }
+
+    function isUpdateProfileSettingsAction() {
+      return incoming().diff(existing()).affectedKeys().hasOnly([
+          'nickname',
+          'agentPrompt',
+          'ollamaModel',
+          'ollamaEndpoint',
+          'updatedAt'
+        ])
+        && incoming().updatedAt == request.time;
+    }
+
+    function isUpdateMemorySummaryAction() {
+      return incoming().diff(existing()).affectedKeys().hasOnly(['memorySummary', 'updatedAt'])
+        && incoming().updatedAt == request.time;
+    }
+
+    match /users/{userId} {
+      allow get: if isEmailVerified() && isOwner(userId) && isValidId(userId);
+      allow list: if false;
+
+      allow create: if isEmailVerified()
+        && isOwner(userId)
+        && isValidId(userId)
+        && isValidUser(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && incoming().inviteRewardClaimed == false
+        && incoming().claimedReferralUids.size() == 0
+        && incoming().nextResetAt > request.time
+        && incoming().nextResetAt <= request.time + duration.value(25, 'h')
+        && existsAfter(/databases/$(database)/documents/inviteCodes/$(incoming().inviteCode))
+        && getAfter(/databases/$(database)/documents/inviteCodes/$(incoming().inviteCode)).data.ownerUid == userId
+        && (
+          (incoming().referredByUid == '' && incoming().credits == 1300) ||
+          (
+            isValidId(incoming().referredByUid)
+            && incoming().referredByUid != userId
+            && incoming().credits == 1500
+            && existsAfter(/databases/$(database)/documents/referrals/$(userId))
+            && getAfter(/databases/$(database)/documents/referrals/$(userId)).data.inviterUid == incoming().referredByUid
+          )
+        );
+
+      allow update: if isEmailVerified()
+        && isOwner(userId)
+        && isValidId(userId)
+        && isValidUser(incoming())
+        && isImmutableUserFieldsUnchanged()
+        && (
+          isDeductCreditAction() ||
+          isDailyResetAction() ||
+          isClaimInviteRewardAction() ||
+          isUpdateProfileNameAction() ||
+          isUpdateProfileSettingsAction() ||
+          isUpdateMemorySummaryAction()
+        );
+
+      allow delete: if false;
+
+      match /chatSessions/{chatId} {
+        allow list: if isEmailVerified()
+          && isOwner(userId)
+          && isValidId(userId)
+          && existing().ownerUid == request.auth.uid;
+
+        allow get: if isEmailVerified()
+          && isOwner(userId)
+          && isValidId(userId)
+          && isValidId(chatId)
+          && exists(/databases/$(database)/documents/users/$(userId));
+
+        allow create: if isEmailVerified()
+          && isOwner(userId)
+          && isValidId(userId)
+          && isValidId(chatId)
+          && isValidChatSession(incoming(), userId)
+          && incoming().id == chatId
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+
+        allow update: if isEmailVerified()
+          && isOwner(userId)
+          && isValidId(userId)
+          && isValidId(chatId)
+          && isValidChatSession(incoming(), userId)
+          && incoming().id == existing().id
+          && incoming().ownerUid == existing().ownerUid
+          && incoming().createdAt == existing().createdAt
+          && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'updatedAt'])
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+
+        allow delete: if isEmailVerified()
+          && isOwner(userId)
+          && isValidId(userId)
+          && isValidId(chatId)
+          && exists(/databases/$(database)/documents/users/$(userId));
+      }
+
+      match /chats/{chatId}/messages/{messageId} {
+        allow list: if isEmailVerified()
+          && isOwner(userId)
+          && isValidId(userId)
+          && isValidId(chatId)
+          && existing().ownerUid == request.auth.uid;
+
+        allow get: if isEmailVerified()
+          && isOwner(userId)
+          && isValidId(userId)
+          && isValidId(chatId)
+          && isValidId(messageId)
+          && exists(/databases/$(database)/documents/users/$(userId));
+
+        allow create: if isEmailVerified()
+          && isOwner(userId)
+          && isValidId(userId)
+          && isValidId(chatId)
+          && isValidId(messageId)
+          && isValidChatMessage(incoming(), userId)
+          && incoming().id == messageId
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+
+        allow update: if false;
+
+        allow delete: if isEmailVerified()
+          && isOwner(userId)
+          && isValidId(userId)
+          && isValidId(chatId)
+          && isValidId(messageId)
+          && exists(/databases/$(database)/documents/users/$(userId));
+      }
+
+      match /messages/{messageId} {
+        allow list: if isEmailVerified()
+          && isOwner(userId)
+          && isValidId(userId)
+          && existing().ownerUid == request.auth.uid;
+
+        allow get: if isEmailVerified()
+          && isOwner(userId)
+          && isValidId(userId)
+          && isValidId(messageId)
+          && exists(/databases/$(database)/documents/users/$(userId));
+
+        allow create: if isEmailVerified()
+          && isOwner(userId)
+          && isValidId(userId)
+          && isValidId(messageId)
+          && isValidChatMessage(incoming(), userId)
+          && incoming().id == messageId
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+
+        allow update: if false;
+
+        allow delete: if isEmailVerified()
+          && isOwner(userId)
+          && isValidId(userId)
+          && isValidId(messageId)
+          && exists(/databases/$(database)/documents/users/$(userId));
+      }
+    }
+
+    match /inviteCodes/{code} {
+      allow get: if isEmailVerified() && isValidInviteCodeStr(code);
+      allow list: if isEmailVerified() && existing().ownerUid == request.auth.uid;
+
+      allow create: if isEmailVerified()
+        && isValidInviteCodeStr(code)
+        && isValidInviteCodeDoc(incoming(), code)
+        && incoming().createdAt == request.time;
+
+      allow update, delete: if false;
+    }
+
+    match /referrals/{referralId} {
+      allow get: if isEmailVerified()
+        && isValidId(referralId)
+        && (existing().inviterUid == request.auth.uid || existing().inviteeUid == request.auth.uid);
+
+      allow list: if isEmailVerified()
+        && (existing().inviterUid == request.auth.uid || existing().inviteeUid == request.auth.uid);
+
+      allow create: if isEmailVerified()
+        && isValidId(referralId)
+        && isValidReferral(incoming(), referralId)
+        && incoming().createdAt == request.time
+        && exists(/databases/$(database)/documents/inviteCodes/$(incoming().code))
+        && get(/databases/$(database)/documents/inviteCodes/$(incoming().code)).data.ownerUid == incoming().inviterUid
+        && existsAfter(/databases/$(database)/documents/users/$(request.auth.uid))
+        && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.referredByUid == incoming().inviterUid;
+
+      allow update, delete: if false;
+    }
+  }
+}
